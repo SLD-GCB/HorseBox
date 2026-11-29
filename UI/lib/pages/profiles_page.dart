@@ -6,6 +6,7 @@ import 'package:horsebox_backend/horsebox_backend.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../utils/format.dart';
+import '../utils/qr_import.dart';
 import '../widgets/password_keyboard.dart';
 import '../widgets/section.dart';
 
@@ -44,6 +45,22 @@ class _ProfilesPageState extends State<ProfilesPage> {
   @override
   void dispose() {
     super.dispose();
+  }
+
+  Future<void> _scanImport() async {
+    final raw = await scanImportSource(context);
+    if (raw == null || !mounted) return;
+    setState(() => _adding = true);
+    try {
+      final message = await widget.state.importFromQr(raw);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _adding = false);
+    }
   }
 
   Future<void> _add() async {
@@ -244,6 +261,12 @@ class _ProfilesPageState extends State<ProfilesPage> {
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
                   ),
                   const Spacer(),
+                  OutlinedButton.icon(
+                    onPressed: _adding ? null : _scanImport,
+                    icon: const Icon(Icons.qr_code_scanner, size: 18),
+                    label: const Text('扫码'),
+                  ),
+                  const SizedBox(width: 8),
                   FilledButton.icon(
                     onPressed: _adding ? null : _add,
                     icon: _adding

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:horsebox_backend/horsebox_backend.dart';
 
 import '../state/app_state.dart';
+import '../utils/qr_import.dart';
 import '../widgets/section.dart';
 import 'ipcare_detail_page.dart';
 
@@ -76,6 +77,20 @@ class _IpCarePageState extends State<IpCarePage> {
       ),
     );
     if (mounted) await _refresh(target, quiet: true);
+  }
+
+  Future<void> _scanImport() async {
+    final raw = await scanImportSource(context);
+    if (raw == null || !mounted) return;
+    try {
+      final message = await _state.importFromQr(raw);
+      if (!mounted) return;
+      setState(() => _targets = _state.settings.ipCareTargets);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   Future<void> _addTarget() async {
@@ -303,6 +318,11 @@ class _IpCarePageState extends State<IpCarePage> {
       appBar: AppBar(
         title: const Text('IP 养护'),
         actions: [
+          IconButton(
+            onPressed: _scanImport,
+            icon: const Icon(Icons.qr_code_scanner),
+            tooltip: '扫码导入',
+          ),
           IconButton(
             onPressed: _addTarget,
             icon: const Icon(Icons.add),

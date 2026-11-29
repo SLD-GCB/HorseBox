@@ -410,6 +410,33 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- 订阅
 
+  /// 扫码/图片导入：二维码只带一次性 code，兑换成功后才保存链接或令牌。
+  Future<String> importFromQr(String raw) async {
+    final payload = parseImportUri(raw);
+    final data = await redeemImport(payload);
+    if (payload.kind == 'sub') {
+      final url = '${data['sub_url'] ?? ''}'.trim();
+      if (url.isEmpty) throw const FormatException('面板没有返回订阅地址');
+      await addProfile(url, name: payload.name, certPin: payload.pin);
+      return '已添加配置 ${payload.name}';
+    }
+    final token = '${data['token'] ?? ''}'.trim();
+    if (token.isEmpty) throw const FormatException('面板没有返回养护令牌');
+    final target = IpCareTarget(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: payload.name,
+      url: payload.panel,
+      pin: payload.pin,
+      token: token,
+    );
+    final targets = [
+      ..._settings.ipCareTargets.where((item) => item.url != target.url),
+      target,
+    ];
+    await updateSettings(_settings.copyWith(ipCareTargets: targets));
+    return '已添加 IP 养护 ${payload.name}';
+  }
+
   Future<void> addProfile(
     String url, {
     String name = '',

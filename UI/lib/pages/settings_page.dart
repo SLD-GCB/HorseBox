@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../state/app_state.dart';
 import '../widgets/section.dart';
@@ -82,6 +83,20 @@ class SettingsPage extends StatelessWidget {
               accent: Color(state.settings.accent),
               onTap: () => _open(context, SettingsAppearancePage(state: state)),
             ),
+            if (Platform.isAndroid) ...[
+              const SizedBox(height: 10),
+              _EntryCard(
+                icon: Icons.qr_code_scanner,
+                title: '相机权限',
+                subtitle: '扫码导入订阅和 IP 养护时使用',
+                onTap: () async {
+                  final status = await Permission.camera.request();
+                  if (status.isPermanentlyDenied) {
+                    await openAppSettings();
+                  }
+                },
+              ),
+            ],
             const SizedBox(height: 10),
             _EntryCard(
               icon: Icons.keyboard_alt_outlined,
