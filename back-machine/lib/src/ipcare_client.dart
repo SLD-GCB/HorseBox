@@ -179,6 +179,38 @@ class IpCareClient {
     ).toString();
   }
 
+  Future<List<Map<String, dynamic>>> _streamChunks(String path) async {
+    if (pin.length != 64) {
+      throw StateError('缺少面板证书指纹');
+    }
+    if (token.isEmpty) {
+      throw StateError('缺少 IP 养护令牌');
+    }
+    final client = pinned.createPinnedHttpClient(pin,
+        connectionTimeout: const Duration(seconds: 35));
+    try {
+      final uri = Uri.parse('$base$path');
+      final req = await client.openUrl('GET', uri);
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      req.headers.set(HttpHeaders.acceptHeader, 'application/x-ndjson');
+      final resp = await req.close();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw StateError('面板请求失败（HTTP ${resp.statusCode}）');
+      }
+      final chunks = <Map<String, dynamic>>[];
+      await for (final line
+          in resp.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.trim().isEmpty) continue;
+        final map = Map<String, dynamic>.from(jsonDecode(line) as Map);
+        if (map['type'] == 'done') break;
+        chunks.add(map);
+      }
+      return chunks;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<Map<String, dynamic>> _request(
     String method,
     String path, {
@@ -230,8 +262,33 @@ class IpCareClient {
       IpCareJob.fromJson(await _request('POST', '/api/ip-care/warm',
           timeout: const Duration(seconds: 95)));
 
-  Future<FirewallStatus> firewallStatus() async => FirewallStatus.fromJson(
-      await _request('GET', '/api/ip-care/firewall/status'));
+  Future<FirewallStatus> firewallStatus() async {
+    try {
+      final chunks = await _streamChunks('/api/ip-care/firewall/status');
+      final data = <String, dynamic>{};
+      final ports = <Map<String, dynamic>>[];
+      final bans = <Map<String, dynamic>>[];
+      for (final chunk in chunks) {
+        if (chunk['type'] == 'meta') {
+          data.addAll(chunk);
+        } else if (chunk['type'] == 'ports') {
+          for (final item in chunk['items'] as List? ?? const []) {
+            ports.add(Map<String, dynamic>.from(item as Map));
+          }
+        } else if (chunk['type'] == 'bans') {
+          for (final item in chunk['items'] as List? ?? const []) {
+            bans.add(Map<String, dynamic>.from(item as Map));
+          }
+        }
+      }
+      data['ports'] = ports;
+      data['bans'] = bans;
+      return FirewallStatus.fromJson(data);
+    } catch (_) {
+      return FirewallStatus.fromJson(
+          await _request('GET', '/api/ip-care/firewall/status'));
+    }
+  }
 
   Future<FirewallGuardState> firewallGuard() async =>
       FirewallGuardState.fromJson(
@@ -244,26 +301,128 @@ class IpCareClient {
     return lines.map((e) => e.toString()).toList();
   }
 
+  Future<List<Map<String, dynamic>>> _streamList(String path) async {
+    final chunks = await _streamChunks(path);
+    final items = <Map<String, dynamic>>[];
+    for (final chunk in chunks) {
+      for (final item in chunk['items'] as List? ?? const []) {
+        if (item is Map) items.add(Map<String, dynamic>.from(item));
+      }
+    }
+    return items;
+  }
+
   Future<List<FirewallAttackSource>> firewallAttackSources() async {
-    final data =
-        await _request('GET', '/api/ip-care/firewall/attack-sources?limit=100');
-    final items = data['items'];
-    if (items is! List) return const [];
-    return items
-        .whereType<Map>()
-        .map((e) => FirewallAttackSource.fromJson(Map<String, dynamic>.from(e)))
-        .toList();
+    try {
+      final items = await _streamList(
+          '/api/ip-care/firewall/attack-sources?limit=100');
+      return items.map(FirewallAttackSource.fromJson).toList();
+    } catch (_) {
+      final data = await _request(
+          'GET', '/api/ip-care/firewall/attack-sources?limit=100');
+      final items = data['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((e) => FirewallAttackSource.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
   }
 
   Future<List<FirewallAttackLog>> firewallAttackLogs() async {
-    final data =
-        await _request('GET', '/api/ip-care/firewall/attack-logs?limit=100');
+    try {
+      final items =
+          await _streamList('/api/ip-care/firewall/attack-logs?limit=100');
+      return items.map(FirewallAttackLog.fromJson).toList();
+    } catch (_) {
+      final data =
+          await _request('GET', '/api/ip-care/firewall/attack-logs?limit=100');
+      final items = data['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((e) => FirewallAttackLog.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> firewallCIDRProfiles() async {
+    try {
+      return await _streamList(
+          '/api/ip-care/firewall/cidr-profiles?limit=50');
+    } catch (_) {
+      final data =
+          await _request('GET', '/api/ip-care/firewall/cidr-profiles?limit=50');
+      final items = data['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> firewallWindowProfiles() async {
+    try {
+      return await _streamList(
+          '/api/ip-care/firewall/window-profiles?window=600&limit=50');
+    } catch (_) {
+      final data = await _request('GET',
+          '/api/ip-care/firewall/window-profiles?window=600&limit=50');
+      final items = data['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> firewallBaselines() async {
+    try {
+      return await _streamList('/api/ip-care/firewall/baselines?window=600');
+    } catch (_) {
+      final data =
+          await _request('GET', '/api/ip-care/firewall/baselines?window=600');
+      final items = data['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> firewallTrajectory(String target) async {
+    final data = await _request(
+        'GET',
+        '/api/ip-care/firewall/trajectory?window=3600&target=${Uri.encodeQueryComponent(target)}');
     final items = data['items'];
     if (items is! List) return const [];
     return items
         .whereType<Map>()
-        .map((e) => FirewallAttackLog.fromJson(Map<String, dynamic>.from(e)))
+        .map((e) => Map<String, dynamic>.from(e))
         .toList();
+  }
+
+  Future<List<String>> firewallFail2banLogs() async {
+    try {
+      final chunks =
+          await _streamChunks('/api/ip-care/firewall/fail2ban-logs?lines=100');
+      final lines = <String>[];
+      for (final chunk in chunks) {
+        for (final item in chunk['items'] as List? ?? const []) {
+          lines.add(item.toString());
+        }
+      }
+      return lines;
+    } catch (_) {
+      final data = await _request(
+          'GET', '/api/ip-care/firewall/fail2ban-logs?lines=100');
+      final lines = data['lines'];
+      if (lines is! List) return const [];
+      return lines.map((e) => e.toString()).toList();
+    }
   }
 
   Future<ServerMetrics> systemMetrics() async =>
@@ -339,6 +498,10 @@ class FirewallBanState {
     required this.reason,
     required this.source,
     required this.permanent,
+    required this.level,
+    required this.scope,
+    required this.service,
+    required this.expiresAt,
     required this.createdAt,
   });
 
@@ -346,6 +509,10 @@ class FirewallBanState {
   final String reason;
   final String source;
   final bool permanent;
+  final int level;
+  final String scope;
+  final String service;
+  final int expiresAt;
   final int createdAt;
 
   factory FirewallBanState.fromJson(Map<String, dynamic> json) =>
@@ -354,6 +521,10 @@ class FirewallBanState {
         reason: json['reason'] as String? ?? '',
         source: json['source'] as String? ?? '',
         permanent: json['permanent'] as bool? ?? false,
+        level: (json['level'] as num?)?.toInt() ?? 0,
+        scope: json['scope'] as String? ?? '',
+        service: json['service'] as String? ?? '',
+        expiresAt: (json['expires_at'] as num?)?.toInt() ?? 0,
         createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
       );
 }
@@ -361,31 +532,37 @@ class FirewallBanState {
 class FirewallAttackSource {
   const FirewallAttackSource({
     required this.ip,
+    required this.cidr,
     required this.port,
     required this.protocol,
     required this.count,
     required this.firstSeen,
     required this.lastSeen,
     required this.banned,
+    required this.banScope,
   });
 
   final String ip;
+  final String cidr;
   final int port;
   final String protocol;
   final int count;
   final int firstSeen;
   final int lastSeen;
   final bool banned;
+  final String banScope;
 
   factory FirewallAttackSource.fromJson(Map<String, dynamic> json) =>
       FirewallAttackSource(
         ip: json['ip'] as String? ?? '',
+        cidr: json['cidr'] as String? ?? '',
         port: (json['port'] as num?)?.toInt() ?? 0,
         protocol: json['protocol'] as String? ?? 'tcp',
         count: (json['count'] as num?)?.toInt() ?? 0,
         firstSeen: (json['first_seen'] as num?)?.toInt() ?? 0,
         lastSeen: (json['last_seen'] as num?)?.toInt() ?? 0,
         banned: json['banned'] as bool? ?? false,
+        banScope: json['ban_scope'] as String? ?? '',
       );
 }
 
@@ -398,6 +575,14 @@ class FirewallAttackLog {
     required this.baseline,
     required this.action,
     required this.sources,
+    required this.sourceIp,
+    required this.cidr,
+    required this.service,
+    required this.kind,
+    required this.path,
+    required this.result,
+    required this.durationMs,
+    required this.bytes,
     required this.createdAt,
   });
 
@@ -408,6 +593,14 @@ class FirewallAttackLog {
   final double baseline;
   final String action;
   final String sources;
+  final String sourceIp;
+  final String cidr;
+  final String service;
+  final String kind;
+  final String path;
+  final String result;
+  final int durationMs;
+  final int bytes;
   final int createdAt;
 
   factory FirewallAttackLog.fromJson(Map<String, dynamic> json) =>
@@ -419,6 +612,14 @@ class FirewallAttackLog {
         baseline: (json['baseline'] as num?)?.toDouble() ?? 0,
         action: json['action'] as String? ?? 'watch',
         sources: json['sources'] as String? ?? '',
+        sourceIp: json['source_ip'] as String? ?? '',
+        cidr: json['cidr'] as String? ?? '',
+        service: json['service'] as String? ?? '',
+        kind: json['kind'] as String? ?? '',
+        path: json['path'] as String? ?? '',
+        result: json['result'] as String? ?? '',
+        durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+        bytes: (json['bytes'] as num?)?.toInt() ?? 0,
         createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
       );
 }
@@ -430,8 +631,14 @@ class FirewallStatus {
     required this.enabled,
     required this.autoProtect,
     required this.error,
+    required this.nftTable,
+    required this.fail2banActive,
+    required this.crowdsecActive,
+    required this.whitelist,
     required this.ports,
     required this.bans,
+    this.banCount = 0,
+    this.portCount = 0,
   });
 
   final bool supported;
@@ -439,8 +646,14 @@ class FirewallStatus {
   final bool enabled;
   final bool autoProtect;
   final String error;
+  final bool nftTable;
+  final bool fail2banActive;
+  final bool crowdsecActive;
+  final String whitelist;
   final List<FirewallPortState> ports;
   final List<FirewallBanState> bans;
+  final int banCount;
+  final int portCount;
 
   factory FirewallStatus.fromJson(Map<String, dynamic> json) => FirewallStatus(
         supported: json['supported'] as bool? ?? false,
@@ -448,6 +661,10 @@ class FirewallStatus {
         enabled: json['enabled'] as bool? ?? false,
         autoProtect: json['auto_protect'] as bool? ?? false,
         error: json['error'] as String? ?? '',
+        nftTable: json['nft_table'] as bool? ?? false,
+        fail2banActive: json['fail2ban_active'] as bool? ?? false,
+        crowdsecActive: json['crowdsec_active'] as bool? ?? false,
+        whitelist: json['whitelist'] as String? ?? '',
         ports: (json['ports'] as List?)
                 ?.whereType<Map>()
                 .map((e) => FirewallPortState.fromJson(
@@ -460,6 +677,8 @@ class FirewallStatus {
                     FirewallBanState.fromJson(Map<String, dynamic>.from(e)))
                 .toList() ??
             const [],
+        banCount: (json['ban_count'] as num?)?.toInt() ?? 0,
+        portCount: (json['port_count'] as num?)?.toInt() ?? 0,
       );
 }
 

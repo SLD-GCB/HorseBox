@@ -441,6 +441,19 @@ void _applyRouteRules(Map<String, dynamic> root, ClientConfigOptions opts) {
       .map((item) => item['tag'])
       .whereType<String>()
       .toSet();
+  final hostDomains = opts.hosts.keys
+      .map((item) => item.trim())
+      .where((item) => item.isNotEmpty)
+      .toList(growable: false);
+  final hostRules = <Map<String, dynamic>>[];
+  if (hostDomains.isNotEmpty && outboundTags.contains('direct')) {
+    // 私有域名映射只改 DNS 不够：route.final 仍会走代理，
+    // 映射到 192.168/10/127 的地址远程代理根本到不了。
+    hostRules.add(<String, dynamic>{
+      'domain': hostDomains,
+      'outbound': 'direct',
+    });
+  }
   if (outboundTags.contains('proxy')) {
     googleRules.add(<String, dynamic>{
       'domain_suffix': [
@@ -470,6 +483,7 @@ void _applyRouteRules(Map<String, dynamic> root, ClientConfigOptions opts) {
 
   route['rules'] = [
     ...priority,
+    ...hostRules,
     ...userRules,
     ...googleRules,
     ...cnRules,

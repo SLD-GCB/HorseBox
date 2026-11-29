@@ -16,13 +16,19 @@ import kotlin.concurrent.thread
 class MonitorForegroundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
+    private var tickCount = 0
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
+            tickCount++
             thread(name = "horsebox-monitor-live") {
-                FirewallMonitor.run(this@MonitorForegroundService, includeIpCare = true)
+                if (tickCount % 5 == 0) {
+                    FirewallMonitor.run(this@MonitorForegroundService, includeIpCare = true)
+                } else {
+                    FirewallMonitor.runSources(this@MonitorForegroundService)
+                }
             }
-            handler.postDelayed(this, 3_000L)
+            handler.postDelayed(this, 1_000L)
         }
     }
 
@@ -73,7 +79,7 @@ class MonitorForegroundService : Service() {
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("HorseBox 防火墙监控")
-            .setContentText("实时检查端口、资源、fwd 和异常 IP")
+            .setContentText("每秒检查端口、资源、fwd、异常 IP 和 IP 养护")
             .setContentIntent(pending)
             .setOngoing(true)
             .build()

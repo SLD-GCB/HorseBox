@@ -37,6 +37,8 @@ class _PanelPageState extends State<PanelPage> {
   /// Android：默认屏蔽系统输入法，点按钮才放行（面板里点输入框/下拉不再弹键盘）。
   InAppWebViewController? _web;
   bool _imeArmed = false;
+  PanelCredential? _activeCredential;
+  Timer? _otpTimer;
 
   /// 从订阅地址推导面板根地址：只保留 scheme、host、port。
   String? _panelBase(String raw) {
@@ -224,6 +226,13 @@ class _PanelPageState extends State<PanelPage> {
       );
       final filled = int.tryParse(result?.toString() ?? '') ?? 0;
       if (!mounted) return;
+      _activeCredential = item;
+      _otpTimer?.cancel();
+      if (item.totpSecret.trim().isNotEmpty) {
+        _otpTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+          _refreshOtp();
+        });
+      }
       if (filled == 0) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('没找到登录框，请先打开面板的登录页')));
@@ -246,6 +255,18 @@ class _PanelPageState extends State<PanelPage> {
 
   // 注意：安卓上 _passwordFixScript 会把 type=password 改成 text 并画上圆点，
   // 所以这里不能再按 type=password 找密码框，否则永远只填得上账号。
+  Future<void> _refreshOtp() async {
+    final item = _activeCredential;
+    final web = _web;
+    if (item == null || web == null || item.totpSecret.trim().isEmpty) return;
+    try {
+      final otp = PanelUsageClient.totpCode(item.totpSecret);
+      await web.evaluateJavascript(source: _fillScript('', '', otp));
+    } catch (_) {
+      // 页面跳走或输入框不存在时忽略，下一次定时再试。
+    }
+  }
+
   String _fillScript(String user, String pass, String otp) =>
       '''
 (function () {
@@ -284,7 +305,11 @@ class _PanelPageState extends State<PanelPage> {
   // 这时宁可不填，也不要把账号打进搜索框里。
   if (!pwd) return 0;
   var otpEl = null;
-  if ($otp) {
+  // 面板登录页固定是“用户名 / 密码 / 两步验证码”三个输入框，直接按位置取第三个，
+  // 避免 placeholder 或 name 变化后把验证码填到别的输入框。
+  var formInputs = document.querySelectorAll('.el-form-item input');
+  if (formInputs.length >= 3) otpEl = formInputs[2];
+  if ($otp && !otpEl) {
     for (var j = 0; j < all.length; j += 1) {
       var oe = all[j];
       if (oe === usr || oe === pwd || oe.disabled) continue;
@@ -303,8 +328,8 @@ class _PanelPageState extends State<PanelPage> {
     }
   }
   var flags = 0;
-  if (usr) { setValue(usr, $user); flags |= 1; }
-  if (pwd) { setValue(pwd, $pass); flags |= 2; }
+  if (usr && $user !== '') { setValue(usr, $user); flags |= 1; }
+  if (pwd && $pass !== '') { setValue(pwd, $pass); flags |= 2; }
   if (otpEl) { setValue(otpEl, $otp); flags |= 4; }
   if (usr) { usr.focus(); } else if (pwd) { pwd.focus(); }
   return flags;
@@ -322,6 +347,9 @@ class _PanelPageState extends State<PanelPage> {
 
   void _back() {
     PasswordKeyboard.hide();
+    _otpTimer?.cancel();
+    _otpTimer = null;
+    _activeCredential = null;
     _exitLandscape();
     PanelClient.revokeWindowsPin();
     setState(() {
@@ -337,6 +365,7 @@ class _PanelPageState extends State<PanelPage> {
   @override
   void dispose() {
     PasswordKeyboard.hide();
+    _otpTimer?.cancel();
     _exitLandscape();
     PanelClient.revokeWindowsPin();
     _addr.dispose();

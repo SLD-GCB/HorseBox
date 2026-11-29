@@ -70,6 +70,16 @@ void main() {
     expect(servers.any((item) => item['tag'] == 'horsebox-hosts'), isTrue);
     final rules = (dns['rules'] as List).cast<Map>();
     expect(rules.first['server'], 'horsebox-hosts');
+
+    final routeRules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
+    expect(
+      routeRules.any(
+        (item) =>
+            (item['domain'] as List?)?.contains('nas.home') == true &&
+            item['outbound'] == 'direct',
+      ),
+      isTrue,
+    );
   });
 
   test('关闭 TUN 后只保留 mixed 入站', () {

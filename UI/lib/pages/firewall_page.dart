@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:horsebox_backend/horsebox_backend.dart';
 
 import '../state/app_state.dart';
+import '../platform/notifications.dart';
 import '../widgets/section.dart';
 
 /// 防火墙只读监控：摘要卡片点进详情。
@@ -25,6 +26,12 @@ class _FirewallPageState extends State<FirewallPage> {
   List<String> _logs = const [];
   List<FirewallAttackSource> _attackSources = const [];
   List<FirewallAttackLog> _attackLogs = const [];
+  List<Map<String, dynamic>> _cidrProfiles = const [];
+  List<Map<String, dynamic>> _windowProfiles = const [];
+  List<Map<String, dynamic>> _baselines = const [];
+  List<String> _fail2banLogs = const [];
+  int _lastBans = -1;
+  bool _notifyReady = false;
   ServerMetrics? _metrics;
   String _error = '';
   bool _loading = false;
@@ -63,17 +70,35 @@ class _FirewallPageState extends State<FirewallPage> {
         _client.firewallAttackSources(),
         _client.firewallAttackLogs(),
         _client.systemMetrics(),
+        _client.firewallCIDRProfiles(),
+        _client.firewallWindowProfiles(),
+        _client.firewallBaselines(),
+        _client.firewallFail2banLogs(),
       ]);
       if (!mounted) return;
+      final status = results[0] as FirewallStatus;
       setState(() {
-        _status = results[0] as FirewallStatus;
+        _status = status;
         _guard = results[1] as FirewallGuardState;
         _logs = results[2] as List<String>;
         _attackSources = results[3] as List<FirewallAttackSource>;
         _attackLogs = results[4] as List<FirewallAttackLog>;
         _metrics = results[5] as ServerMetrics;
+        _cidrProfiles = results[6] as List<Map<String, dynamic>>;
+        _windowProfiles = results[7] as List<Map<String, dynamic>>;
+        _baselines = results[8] as List<Map<String, dynamic>>;
+        _fail2banLogs = results[9] as List<String>;
         _error = '';
       });
+      if (_notifyReady && status.bans.length > _lastBans) {
+        final added = status.bans.length - _lastBans;
+        await AppNotifications.show(
+          '防火墙封禁',
+          '新增 $added 条封禁，当前共 ${status.bans.length} 条',
+        );
+      }
+      _lastBans = status.bans.length;
+      _notifyReady = true;
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
@@ -142,6 +167,8 @@ class _FirewallPageState extends State<FirewallPage> {
                   _guardCard(scheme),
                   const SizedBox(height: 10),
                   _attacksCard(scheme),
+                  const SizedBox(height: 10),
+                  _insightsCard(scheme),
                   const SizedBox(height: 10),
                   _portsCard(scheme),
                   const SizedBox(height: 10),
@@ -252,7 +279,9 @@ class _FirewallPageState extends State<FirewallPage> {
           ? ''
           : supported
               ? '规则${status.applied ? '已应用' : '未应用'} · '
-                  '自动关端口${status.autoProtect ? '开启' : '关闭'}'
+                  '自动关端口${status.autoProtect ? '开启' : '关闭'} · '
+                  'nft ${status.nftTable ? '正常' : '异常'} · '
+                  'fail2ban ${status.fail2banActive ? '正常' : '异常'}'
               : (status.error.isEmpty ? 'nftables 不可用' : status.error),
       onTap: status == null
           ? null
@@ -297,19 +326,39 @@ class _FirewallPageState extends State<FirewallPage> {
 
   Widget _attacksCard(ColorScheme scheme) {
     final latest = _attackLogs.isEmpty ? null : _attackLogs.first;
-    final subtitle = latest == null
-        ? '暂无攻击事件'
-        : '最近 ${latest.protocol.toUpperCase()} ${latest.port} · '
-            '${latest.current}/${latest.limit.toStringAsFixed(0)}';
     return _SummaryCard(
       icon: Icons.warning_amber_outlined,
       color: _attackLogs.isEmpty ? scheme.primary : Colors.orange,
       title: '攻击日志',
       value: '${_attackSources.length} 个异常 IP · ${_attackLogs.length} 条事件',
-      subtitle: subtitle,
+      subtitle: latest == null
+          ? '暂无攻击事件'
+          : '最近 ${latest.protocol.toUpperCase()} ${latest.port} · '
+              '${latest.current}/${latest.limit.toStringAsFixed(0)} · '
+              '${_cidrProfiles.length} 个异常网段 · '
+              '${_baselines.where((e) => e["anomaly"] == true).length} 项基线异常 · '
+              '${_fail2banLogs.length} 条 fail2ban 日志',
       onTap: () => _open(FirewallAttackDetail(
+        client: _client,
         sources: _attackSources,
         logs: _attackLogs,
+      )),
+    );
+  }
+
+  Widget _insightsCard(ColorScheme scheme) {
+    final anomalies = _baselines.where((e) => e['anomaly'] == true).length;
+    return _SummaryCard(
+      icon: Icons.insights_outlined,
+      color: scheme.primary,
+      title: '安全画像',
+      value: '${_cidrProfiles.length} 个网段 · ${_windowProfiles.length} 个时间窗对象',
+      subtitle: '$anomalies 项基线异常 · ${_fail2banLogs.length} 条 fail2ban 日志',
+      onTap: () => _open(FirewallInsightsPage(
+        cidrProfiles: _cidrProfiles,
+        windowProfiles: _windowProfiles,
+        baselines: _baselines,
+        fail2banLogs: _fail2banLogs,
       )),
     );
   }
@@ -504,11 +553,68 @@ class FirewallStatusDetail extends StatelessWidget {
             child: Column(
               children: [
                 _row('nftables', status.supported ? '支持' : '不支持/无权限'),
+                _row('nft 规则表', status.nftTable ? '运行中' : '未运行'),
+                _row('fail2ban', status.fail2banActive ? '运行中' : '未运行'),
+                _row('CrowdSec', status.crowdsecActive ? '运行中' : '未运行'),
                 _row('启用', status.enabled ? '是' : '否'),
                 _row('规则应用', status.applied ? '是' : '否'),
                 _row('自动关端口', status.autoProtect ? '开启' : '关闭'),
                 _row('端口规则', '${status.ports.length} 条'),
                 _row('黑名单', '${status.bans.length} 条'),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '黑名单详情',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (status.bans.isEmpty)
+                  Text('暂无封禁', style: TextStyle(color: scheme.onSurfaceVariant))
+                else
+                  ...status.bans.map(
+                    (item) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(item.ip),
+                      subtitle: Text(
+                        '${item.scope == 'cidr' ? 'IP段' : '单IP'} · '
+                        '${item.service.isEmpty ? 'any' : item.service} · '
+                        '${item.reason}\n'
+                        '${item.permanent ? '永久' : _fmt(item.expiresAt)}',
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '白名单（只读）',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_whitelist(status.whitelist).isEmpty)
+                  Text('暂无白名单', style: TextStyle(color: scheme.onSurfaceVariant))
+                else
+                  ..._whitelist(status.whitelist).map(
+                    (item) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(item['ip'] ?? ''),
+                      subtitle: Text(
+                        '${(item['note'] ?? '').isEmpty ? '无备注' : item['note']!}'
+                        ' · ${(item['expires_at'] ?? '0') == '0' ? '永久' : _fmt(int.tryParse(item['expires_at'] ?? '') ?? 0)}',
+                      ),
+                    ),
+                  ),
                 if (status.error.isNotEmpty)
                   Align(
                     alignment: Alignment.centerLeft,
@@ -526,6 +632,37 @@ class FirewallStatusDetail extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  String _fmt(int ts) =>
+      ts == 0 ? '—' : DateTime.fromMillisecondsSinceEpoch(ts * 1000)
+          .toLocal()
+          .toString()
+          .substring(0, 19);
+
+  List<Map<String, String>> _whitelist(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is List) {
+        return parsed
+            .whereType<Map>()
+            .map((item) => {
+                  'ip': item['ip']?.toString() ?? '',
+                  'note': item['note']?.toString() ?? '',
+                  'expires_at': item['expires_at']?.toString() ?? '0',
+                })
+            .where((item) => (item['ip'] ?? '').isNotEmpty)
+            .toList();
+      }
+    } catch (_) {
+      /* legacy plain text */
+    }
+    return raw
+        .split(RegExp(r'[\s,;]+'))
+        .where((item) => item.trim().isNotEmpty)
+        .map((ip) => {'ip': ip.trim(), 'note': ''})
+        .toList();
   }
 
   Widget _row(String key, String value) {
@@ -714,13 +851,188 @@ class _FirewallGuardDetailState extends State<FirewallGuardDetail> {
   }
 }
 
+class FirewallTrajectoryPage extends StatefulWidget {
+  const FirewallTrajectoryPage({
+    super.key,
+    required this.client,
+    required this.target,
+  });
+
+  final IpCareClient client;
+  final String target;
+
+  @override
+  State<FirewallTrajectoryPage> createState() => _FirewallTrajectoryPageState();
+}
+
+class _FirewallTrajectoryPageState extends State<FirewallTrajectoryPage> {
+  late Future<List<Map<String, dynamic>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.client.firewallTrajectory(widget.target);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('轨迹 ${widget.target}')),
+      body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(child: Text(snapshot.error.toString()));
+          }
+          final items = snapshot.data ?? const [];
+          if (items.isEmpty) {
+            return const Center(child: Text('暂无轨迹'));
+          }
+          return ListView(
+            padding: const EdgeInsets.all(14),
+            children: items.map((e) {
+              final ts = (e['bucket'] as num?)?.toInt() ?? 0;
+              final time = ts == 0
+                  ? '—'
+                  : DateTime.fromMillisecondsSinceEpoch(ts * 1000)
+                      .toLocal()
+                      .toString()
+                      .substring(0, 19);
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(time),
+                subtitle: Text(
+                  '事件 ${e['events'] ?? 0} · 失败 ${e['fails'] ?? 0} · '
+                  '慢请求 ${e['slow'] ?? 0}',
+                ),
+              );
+            }).toList(),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class FirewallInsightsPage extends StatelessWidget {
+  const FirewallInsightsPage({
+    super.key,
+    required this.cidrProfiles,
+    required this.windowProfiles,
+    required this.baselines,
+    required this.fail2banLogs,
+  });
+
+  final List<Map<String, dynamic>> cidrProfiles;
+  final List<Map<String, dynamic>> windowProfiles;
+  final List<Map<String, dynamic>> baselines;
+  final List<String> fail2banLogs;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('安全画像')),
+      body: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          _header('网段画像', scheme),
+          if (cidrProfiles.isEmpty)
+            _empty('暂无网段画像')
+          else
+            ...cidrProfiles.map((e) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(e['cidr']?.toString() ?? ''),
+                  subtitle: Text(
+                    '异常 IP ${e['ips'] ?? 0} · 事件 ${e['events'] ?? 0} · '
+                    '已封 ${e['banned'] ?? 0}',
+                  ),
+                )),
+          const SizedBox(height: 14),
+          _header('时间窗画像（10 分钟）', scheme),
+          if (windowProfiles.isEmpty)
+            _empty('暂无时间窗画像')
+          else
+            ...windowProfiles.map((e) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${e['target'] ?? ''}  ·  ${e['scope'] ?? ''}'),
+                  subtitle: Text(
+                    '事件 ${e['events'] ?? 0} · 失败 ${e['fails'] ?? 0} · '
+                    '慢请求 ${e['slow'] ?? 0} · 服务 ${e['services'] ?? 0}',
+                  ),
+                )),
+          const SizedBox(height: 14),
+          _header('动态基线', scheme),
+          if (baselines.isEmpty)
+            _empty('样本不足，暂无基线')
+          else
+            ...baselines.map((e) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(e['service']?.toString() ?? ''),
+                  subtitle: Text(
+                    '当前 ${e['current'] ?? 0} · 基线 ${e['baseline'] ?? 0} · '
+                    'P95 ${e['p95'] ?? 0}',
+                  ),
+                  trailing: Text(
+                    e['anomaly'] == true ? '异常' : '正常',
+                    style: TextStyle(
+                      color: e['anomaly'] == true
+                          ? Colors.red
+                          : Colors.green,
+                    ),
+                  ),
+                )),
+          const SizedBox(height: 14),
+          _header('fail2ban 日志', scheme),
+          if (fail2banLogs.isEmpty)
+            _empty('暂无 fail2ban 日志')
+          else
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                fail2banLogs.join('\n'),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(String text, ColorScheme scheme) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(
+          text,
+          style: TextStyle(fontWeight: FontWeight.w700, color: scheme.onSurface),
+        ),
+      );
+
+  Widget _empty(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text, style: const TextStyle(color: Colors.grey)),
+      );
+}
+
 class FirewallAttackDetail extends StatelessWidget {
   const FirewallAttackDetail({
     super.key,
+    required this.client,
     required this.sources,
     required this.logs,
   });
 
+  final IpCareClient client;
   final List<FirewallAttackSource> sources;
   final List<FirewallAttackLog> logs;
 
@@ -747,12 +1059,23 @@ class FirewallAttackDetail extends StatelessWidget {
             ...sources.map((s) => ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${s.ip}  ·  ${s.protocol}/${s.port}'),
-                  subtitle: Text('连接数 ${s.count} · ${_fmt(s.lastSeen)}'),
+                  title: Text('${s.ip}  ·  ${s.cidr}'),
+                  subtitle: Text('${s.protocol}/${s.port} · 事件 ${s.count} · ${_fmt(s.lastSeen)}'),
                   trailing: s.banned
-                      ? const Text('已封', style: TextStyle(color: Colors.red))
+                      ? Text(
+                          s.banScope == 'cidr' ? '已封网段' : '已封 IP',
+                          style: const TextStyle(color: Colors.red),
+                        )
                       : const Text('待确认',
                           style: TextStyle(color: Colors.orange)),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (context) => FirewallTrajectoryPage(
+                        client: client,
+                        target: s.ip,
+                      ),
+                    ),
+                  ),
                 )),
           const SizedBox(height: 14),
           Text(
@@ -773,17 +1096,21 @@ class FirewallAttackDetail extends StatelessWidget {
                   : e.action == 'reopen'
                       ? Colors.green
                       : Colors.orange;
+              final structured = e.sourceIp.isNotEmpty;
+              final kind = _kindText(e);
+              final title = structured
+                  ? '${e.sourceIp}  ·  $kind'
+                  : '${e.protocol.toUpperCase()} ${e.port}  '
+                      '${e.current}/${e.limit.toStringAsFixed(0)}';
+              final detail = structured
+                  ? '${e.cidr} · ${e.result} · ${e.durationMs}ms · ${e.bytes}B'
+                      '${e.path.isEmpty ? '' : '\n${e.path}'}'
+                  : '${_actionText(e.action)}\n${_sourceText(e.sources)}';
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(
-                  '${e.protocol.toUpperCase()} ${e.port}  '
-                  '${e.current}/${e.limit.toStringAsFixed(0)}',
-                ),
-                subtitle: Text(
-                  '${_fmt(e.createdAt)} · ${_actionText(e.action)}\n'
-                  '${_sourceText(e.sources)}',
-                ),
+                title: Text(title),
+                subtitle: Text('${_fmt(e.createdAt)} · $detail'),
                 trailing: Icon(Icons.circle, size: 10, color: color),
               );
             }),
@@ -797,6 +1124,23 @@ class FirewallAttackDetail extends StatelessWidget {
           .toLocal()
           .toString()
           .substring(0, 19);
+
+  String _kindText(FirewallAttackLog e) {
+    switch (e.kind) {
+      case 'auth':
+        return '认证失败';
+      case 'scan':
+        return '扫描/探测';
+      case 'server':
+        return '服务错误';
+      case 'path':
+        return '路径探测';
+    }
+    if (e.result == 'server_error') return '服务错误';
+    if (e.service == '22' || e.service == '8080') return '认证失败';
+    if (e.path.isNotEmpty) return '路径探测';
+    return '扫描/探测';
+  }
 
   String _actionText(String action) {
     if (action == 'close') return '关端口';

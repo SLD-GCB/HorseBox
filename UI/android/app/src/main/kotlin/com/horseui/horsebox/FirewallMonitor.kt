@@ -67,6 +67,9 @@ class MonitorBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             MonitorScheduler.schedule(context)
+            if (MonitorStore.targets(context).isNotEmpty()) {
+                MonitorForegroundService.start(context)
+            }
         }
     }
 }
@@ -146,6 +149,15 @@ object MonitorStore {
 }
 
 object FirewallMonitor {
+    fun runSources(context: Context) {
+        for (target in MonitorStore.targets(context)) {
+            try {
+                checkSources(context, target)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun run(context: Context, includeIpCare: Boolean = true) {
         val targets = MonitorStore.targets(context)
         for (target in targets) {
@@ -153,6 +165,7 @@ object FirewallMonitor {
                 checkGuard(context, target)
                 checkMetrics(context, target)
                 checkSources(context, target)
+                checkBans(context, target)
                 if (includeIpCare) checkIpCare(context, target)
             } catch (_: Exception) {
             }
@@ -244,15 +257,17 @@ object FirewallMonitor {
             val ip = item.optString("ip")
             val port = item.optInt("port")
             val protocol = item.optString("protocol", "tcp")
-            if (ip.isBlank() || port <= 0) continue
+            val cidr = item.optString("cidr")
+            if (ip.isBlank()) continue
             val key = "$ip|$protocol|$port"
             current.put(key, now)
             if (!isFirstRun && previous?.has(key) != true) {
                 val count = item.optInt("count")
+                val service = if (port > 0) "${protocol.uppercase()}/$port" else "事件"
                 notifyPort(
                     context, target, "source:$key", port,
                     "异常 IP $ip",
-                    "${target.name} · ${protocol.uppercase()}/$port · 连接 $count 次",
+                    "${target.name} · $cidr · $service · 事件 $count 次",
                 )
             }
         }
@@ -267,6 +282,32 @@ object FirewallMonitor {
         }
     }
 
+    private fun checkBans(context: Context, target: MonitorTarget) {
+        val status = getJson(target, "/api/ip-care/firewall/status") ?: return
+        val bans = status.optJSONArray("bans") ?: JSONArray()
+        val previous = MonitorStore.getJson(context, "bans_${target.key}")
+        val current = JSONObject()
+        val added = mutableListOf<String>()
+        for (i in 0 until bans.length()) {
+            val item = bans.optJSONObject(i) ?: continue
+            val ip = item.optString("ip")
+            if (ip.isBlank()) continue
+            current.put(ip, true)
+            if (previous != null && !previous.has(ip)) {
+                added.add(ip)
+            }
+        }
+        if (previous != null && added.isNotEmpty()) {
+            notifyPort(
+                context, target, "bans", 0,
+                "新增封禁",
+                "${target.name} · ${added.take(3).joinToString(", ")}" +
+                    if (added.size > 3) " 等 ${added.size} 条" else "",
+            )
+        }
+        MonitorStore.putJson(context, "bans_${target.key}", current)
+    }
+
     private fun checkIpCare(context: Context, target: MonitorTarget) {
         val now = System.currentTimeMillis() / 1000
         if (MonitorStore.getLong(context, "ipcare_due_${target.key}") > now) return
@@ -275,15 +316,15 @@ object FirewallMonitor {
         val interval = settings.optLong("detect_interval_seconds", 86400L)
         val mode = settings.optString("detect_mode", "manual")
         if (mode == "manual") {
-            MonitorStore.putLong(context, "ipcare_due_${target.key}", now + 3600)
-            return
+            MonitorStore.putLong(context, "ipcare_due_${target.key}", now + 30)
+        } else {
+            // 面板自己的检测周期是权威频率；App 只检查是否有新结果。
+            MonitorStore.putLong(
+                context,
+                "ipcare_due_${target.key}",
+                now + maxOf(interval, 30L),
+            )
         }
-        // 面板自己的检测周期是权威频率；App 只在到期附近查询是否有新结果。
-        MonitorStore.putLong(
-            context,
-            "ipcare_due_${target.key}",
-            now + maxOf(interval, 30L),
-        )
         val last = status.optJSONObject("last") ?: return
         val id = last.optLong("id", 0L)
         val previousId = MonitorStore.getLong(context, "ipcare_${target.key}")
