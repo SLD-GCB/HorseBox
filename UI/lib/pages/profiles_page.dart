@@ -243,6 +243,33 @@ class _ProfilesPageState extends State<ProfilesPage> {
     if (_expandedId == profile.id) _expandedId = null;
   }
 
+  Widget _buildProfileCard(Profile profile) {
+    return _ProfileCard(
+      profile: profile,
+      usage: widget.state.usageOf(profile),
+      usageError: widget.state.usageErrorOf(profile),
+      onRefreshUsage: () => _refreshUsage(profile),
+      active: profile.id == widget.state.activeId,
+      expanded: profile.id == _expandedId,
+      loading: _loading.contains(profile.id),
+      nodes: _nodes[profile.id],
+      error: _errors[profile.id],
+      autoNode: profile.id == widget.state.activeId
+          ? widget.state.autoNode
+          : '',
+      onSelect: () => widget.state.setActive(profile.id),
+      onToggle: () => _toggle(profile),
+      onReload: () => _load(profile),
+      onRemove: () => _remove(profile),
+      delayFor: (tag) => _delays[_delayKey(profile, tag)],
+      isTesting: (tag) => _testing.contains(_delayKey(profile, tag)),
+      onSelectNode: (tag) => _selectNode(profile, tag),
+      onTestNode: (tag) => _testNode(profile, tag),
+      onTestAll: () => _testAll(profile, _nodes[profile.id] ?? const []),
+      onEdit: () => _edit(profile),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -250,6 +277,13 @@ class _ProfilesPageState extends State<ProfilesPage> {
       listenable: widget.state,
       builder: (context, _) {
         final profiles = widget.state.profiles;
+        final groups = <String, List<Profile>>{};
+        for (final profile in profiles) {
+          final host = Uri.tryParse(profile.url)?.host.trim() ?? '';
+          final key = host.isEmpty ? '未知服务器' : host;
+          groups.putIfAbsent(key, () => []).add(profile);
+        }
+        final groupedProfiles = groups.entries.toList();
         return Column(
           children: [
             Padding(
@@ -312,35 +346,16 @@ class _ProfilesPageState extends State<ProfilesPage> {
                     )
                   : ListView.separated(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-                      itemCount: profiles.length,
+                      itemCount: groupedProfiles.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
-                        final profile = profiles[index];
-                        return _ProfileCard(
-                          profile: profile,
-                          usage: widget.state.usageOf(profile),
-                          usageError: widget.state.usageErrorOf(profile),
-                          onRefreshUsage: () => _refreshUsage(profile),
-                          active: profile.id == widget.state.activeId,
-                          expanded: profile.id == _expandedId,
-                          loading: _loading.contains(profile.id),
-                          nodes: _nodes[profile.id],
-                          error: _errors[profile.id],
-                          autoNode: profile.id == widget.state.activeId
-                              ? widget.state.autoNode
-                              : '',
-                          onSelect: () => widget.state.setActive(profile.id),
-                          onToggle: () => _toggle(profile),
-                          onReload: () => _load(profile),
-                          onRemove: () => _remove(profile),
-                          delayFor: (tag) => _delays[_delayKey(profile, tag)],
-                          isTesting: (tag) =>
-                              _testing.contains(_delayKey(profile, tag)),
-                          onSelectNode: (tag) => _selectNode(profile, tag),
-                          onTestNode: (tag) => _testNode(profile, tag),
-                          onTestAll: () =>
-                              _testAll(profile, _nodes[profile.id] ?? const []),
-                          onEdit: () => _edit(profile),
+                        final group = groupedProfiles[index];
+                        return _SubscriptionGroup(
+                          key: ValueKey('subscription-group::${group.key}'),
+                          server: group.key,
+                          profiles: group.value,
+                          activeId: widget.state.activeId,
+                          cardBuilder: _buildProfileCard,
                         );
                       },
                     ),
@@ -348,6 +363,110 @@ class _ProfilesPageState extends State<ProfilesPage> {
           ],
         );
       },
+    );
+  }
+}
+
+class _SubscriptionGroup extends StatefulWidget {
+  const _SubscriptionGroup({
+    super.key,
+    required this.server,
+    required this.profiles,
+    required this.activeId,
+    required this.cardBuilder,
+  });
+
+  final String server;
+  final List<Profile> profiles;
+  final String? activeId;
+  final Widget Function(Profile profile) cardBuilder;
+
+  @override
+  State<_SubscriptionGroup> createState() => _SubscriptionGroupState();
+}
+
+class _SubscriptionGroupState extends State<_SubscriptionGroup> {
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.profiles.any((profile) => profile.id == widget.activeId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasActive = widget.profiles.any(
+      (profile) => profile.id == widget.activeId,
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border.all(
+          color: hasActive
+              ? scheme.primary.withValues(alpha: 0.35)
+              : scheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
+              child: Row(
+                children: [
+                  Icon(Icons.dns_outlined, size: 18, color: scheme.primary),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      widget.server,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: HorseBoxTheme.mono(context, size: 13),
+                    ),
+                  ),
+                  Text(
+                    '${widget.profiles.length} 个订阅',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (hasActive) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '当前',
+                      style: TextStyle(fontSize: 10, color: scheme.primary),
+                    ),
+                  ],
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const Icon(Icons.expand_more, size: 21),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Column(
+                children: [
+                  for (final profile in widget.profiles)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: widget.cardBuilder(profile),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -400,11 +519,6 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final groups = <String, List<SubscriptionNode>>{};
-    for (final node in nodes ?? const <SubscriptionNode>[]) {
-      final key = node.server.trim().isEmpty ? '未知服务器' : node.server.trim();
-      groups.putIfAbsent(key, () => []).add(node);
-    }
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
       child: Column(
@@ -593,16 +707,20 @@ class _ProfileCard extends StatelessWidget {
                         testing: false,
                         onTap: () => onSelectNode(''),
                       ),
-                    for (final group in groups.entries)
-                      _ServerGroup(
-                        key: ValueKey('${profile.id}::${group.key}'),
-                        server: group.key,
-                        nodes: group.value,
-                        selectedNode: profile.selectedNode,
-                        delayFor: delayFor,
-                        isTesting: isTesting,
-                        onSelectNode: onSelectNode,
-                        onTestNode: onTestNode,
+                    for (final node in nodes!)
+                      _NodeRow(
+                        title: node.tag,
+                        subtitle: node.endpoint,
+                        type: node.type,
+                        selected:
+                            nodes!.length > 1 &&
+                            profile.selectedNode == node.tag,
+                        delay: delayFor(node.tag),
+                        testing: isTesting(node.tag),
+                        onTap: nodes!.length > 1
+                            ? () => onSelectNode(node.tag)
+                            : null,
+                        onTest: () => onTestNode(node.tag),
                       ),
                   ],
                 ],
@@ -617,7 +735,6 @@ class _ProfileCard extends StatelessWidget {
 
 class _ServerGroup extends StatefulWidget {
   const _ServerGroup({
-    super.key,
     required this.server,
     required this.nodes,
     required this.selectedNode,
