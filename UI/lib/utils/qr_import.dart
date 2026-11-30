@@ -87,7 +87,54 @@ class _QrScannerPageState extends State<_QrScannerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('扫描二维码')),
-      body: MobileScanner(controller: _controller, onDetect: _onDetect),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          MobileScanner(controller: _controller, onDetect: _onDetect),
+          const IgnorePointer(child: CustomPaint(painter: _ScannerFramePainter())),
+          const Positioned(
+            left: 24,
+            right: 24,
+            bottom: 72,
+            child: Text(
+              '将二维码放入框内',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 15),
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
+
+class _ScannerFramePainter extends CustomPainter {
+  const _ScannerFramePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = (size.shortestSide * 0.72).clamp(220.0, 300.0);
+    final hole = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height / 2),
+      width: side,
+      height: side,
+    );
+    final rounded = RRect.fromRectAndRadius(hole, const Radius.circular(18));
+    final overlay = Path()..addRect(Offset.zero & size);
+    final cutout = Path()..addRRect(rounded);
+    canvas.drawPath(
+      Path.combine(PathOperation.difference, overlay, cutout),
+      Paint()..color = Colors.black.withValues(alpha: 0.55),
+    );
+    canvas.drawRRect(
+      rounded,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
