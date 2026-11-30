@@ -903,14 +903,24 @@ class AppState extends ChangeNotifier {
     _runner = null;
     _api = null;
     if (Platform.isAndroid) {
-      unawaited(_vpn.stop().catchError((Object _) {}));
+      try {
+        await _vpn.stop();
+      } catch (_) {}
     } else {
-      unawaited(runner?.stop() ?? Future<void>.value());
+      try {
+        await runner?.stop();
+      } catch (_) {}
     }
     _traffic = const TrafficSample();
     _connections = const [];
     _connectedAt = null;
     _coreVersion = '';
+  }
+
+  /// Windows 退出前等待内核真正停止，避免 TUN 网卡和代理残留。
+  Future<void> shutdown() async {
+    _stopping = true;
+    await _teardown();
   }
 
   void _onCoreExit(int code) {

@@ -14,6 +14,7 @@ constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT kMenuShow = 1;
 constexpr UINT kMenuQuit = 2;
+constexpr UINT_PTR kQuitTimerId = 1;
 
 }  // namespace
 
@@ -39,6 +40,10 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   RegisterAppLockChannel(flutter_controller_->engine());
+  lifecycle_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "horsebox/lifecycle",
+          &flutter::StandardMethodCodec::GetInstance());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -58,6 +63,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   RemoveTrayIcon();
+  lifecycle_channel_.reset();
 
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -136,8 +142,19 @@ void FlutterWindow::ShowTrayMenu() {
   if (command == kMenuShow) {
     ShowFromTray();
   } else if (command == kMenuQuit) {
-    force_quit_ = true;
-    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    if (quit_sent_) {
+      return;
+    }
+    quit_sent_ = true;
+    if (lifecycle_channel_) {
+      // 先让 Dart 停止 sing-box，再退出，避免 TUN 网卡和代理残留。
+      lifecycle_channel_->InvokeMethod("quit", nullptr);
+      // Dart 侧异常时 5 秒后强制退出，避免窗口卡死。
+      SetTimer(hwnd, kQuitTimerId, 5000, nullptr);
+    } else {
+      force_quit_ = true;
+      PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
   }
 }
 
@@ -164,6 +181,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       default:
         break;
     }
+    return 0;
+  }
+
+  if (message == WM_TIMER && wparam == kQuitTimerId) {
+    KillTimer(hwnd, kQuitTimerId);
+    force_quit_ = true;
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
     return 0;
   }
 

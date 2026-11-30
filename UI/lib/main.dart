@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:horsebox_backend/horsebox_backend.dart';
 
 import 'pages/shell.dart';
@@ -21,6 +22,19 @@ Future<void> main() async {
     final store = await LocalStore.open(dataDir);
     final state = AppState(store, dataDir);
     await state.init();
+    const MethodChannel('horsebox/lifecycle').setMethodCallHandler((
+      call,
+    ) async {
+      if (call.method == 'quit') {
+        try {
+          await state.shutdown();
+        } catch (_) {
+          // 即使停止失败也必须退出，避免窗口卡住。
+        } finally {
+          exit(0);
+        }
+      }
+    });
     runApp(HorseBoxApp(state: state));
   } catch (e) {
     runApp(_StartupError(message: '$e'));

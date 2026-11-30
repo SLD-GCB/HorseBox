@@ -28,6 +28,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
   bool _navCollapsed = false;
+  bool _androidNavHidden = false;
 
   @override
   void initState() {
@@ -104,6 +105,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final desktop =
         !Platform.isAndroid && MediaQuery.sizeOf(context).width >= 760;
     final body = IndexedStack(index: _index, children: _pages);
@@ -135,7 +138,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                       const SizedBox(height: 8),
                       Material(
-                        color: Colors.white.withValues(alpha: 0.06),
+                        color: scheme.primary.withValues(alpha: dark ? 0.2 : 0.1),
                         shape: const CircleBorder(),
                         child: InkWell(
                           customBorder: const CircleBorder(),
@@ -148,7 +151,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                   ? Icons.chevron_right
                                   : Icons.chevron_left,
                               size: 18,
-                              color: Colors.white,
+                              color: scheme.primary,
                             ),
                           ),
                         ),
@@ -165,37 +168,69 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final isPanel = _pages[_index] is PanelPage;
     return Scaffold(
       extendBody: isPanel,
-      body: isPanel ? body : SafeArea(child: body),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-          child: LayoutBuilder(
-            builder: (context, constraints) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    CapsuleNav(
-                      items: _items,
-                      index: _index,
-                      compact: true,
-                      onChanged: (value) => setState(() {
-                        _index = value;
-
-                        PasswordKeyboard.hide();
-                        _navCollapsed = false;
-                      }),
+      body: isPanel
+          ? Stack(
+              children: [
+                Positioned.fill(child: body),
+                Positioned(
+                  right: 12,
+                  bottom: _androidNavHidden ? 18 : 92,
+                  child: Material(
+                    color: scheme.primary.withValues(alpha: dark ? 0.9 : 0.92),
+                    shape: const CircleBorder(),
+                    elevation: 4,
+                    child: IconButton(
+                      tooltip: _androidNavHidden ? '显示导航' : '隐藏导航',
+                      onPressed: () => setState(
+                        () => _androidNavHidden = !_androidNavHidden,
+                      ),
+                      icon: Icon(
+                        _androidNavHidden
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        color: scheme.onPrimary,
+                      ),
                     ),
-                  ],
+                  ),
+                ),
+              ],
+            )
+          : SafeArea(child: body),
+      bottomNavigationBar: _androidNavHidden
+          ? null
+          : SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: constraints.maxWidth,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          CapsuleNav(
+                            items: _items,
+                            index: _index,
+                            compact: true,
+                            onChanged: (value) => setState(() {
+                              _index = value;
+                              _androidNavHidden = _pages[value] is PanelPage;
+
+                              PasswordKeyboard.hide();
+                              _navCollapsed = false;
+                            }),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

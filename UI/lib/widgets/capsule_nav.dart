@@ -35,6 +35,7 @@ class CapsuleNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final size = compact ? 34.0 : 42.0;
     final iconSize = compact ? 18.0 : 22.0;
     final children = <Widget>[
@@ -57,14 +58,16 @@ class CapsuleNav extends StatelessWidget {
     return Container(
       padding: EdgeInsets.all(compact ? 4 : 6),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+        color: dark
+            ? scheme.surfaceContainerHigh.withValues(alpha: 0.96)
+            : scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(compact ? 24 : 30),
         border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.28),
+          color: scheme.outlineVariant.withValues(alpha: dark ? 0.28 : 0.7),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
+            color: Colors.black.withValues(alpha: dark ? 0.28 : 0.08),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -94,6 +97,8 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Tooltip(
       message: item.label,
       waitDuration: const Duration(milliseconds: 400),
@@ -106,14 +111,14 @@ class _NavButton extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             color: selected
-                ? Colors.white.withValues(alpha: 0.16)
+                ? scheme.primary.withValues(alpha: dark ? 0.24 : 0.14)
                 : Colors.transparent,
             shape: BoxShape.circle,
           ),
           child: Icon(
             selected ? item.activeIcon : item.icon,
             size: iconSize,
-            color: Colors.white,
+            color: selected ? scheme.primary : scheme.onSurfaceVariant,
           ),
         ),
       ),
