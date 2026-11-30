@@ -400,6 +400,11 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final groups = <String, List<SubscriptionNode>>{};
+    for (final node in nodes ?? const <SubscriptionNode>[]) {
+      final key = node.server.trim().isEmpty ? '未知服务器' : node.server.trim();
+      groups.putIfAbsent(key, () => []).add(node);
+    }
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
       child: Column(
@@ -588,22 +593,163 @@ class _ProfileCard extends StatelessWidget {
                         testing: false,
                         onTap: () => onSelectNode(''),
                       ),
-                    for (final node in nodes!)
-                      _NodeRow(
-                        title: node.tag,
-                        subtitle: node.endpoint,
-                        type: node.type,
-                        selected:
-                            nodes!.length > 1 &&
-                            profile.selectedNode == node.tag,
-                        delay: delayFor(node.tag),
-                        testing: isTesting(node.tag),
-                        onTap: nodes!.length > 1
-                            ? () => onSelectNode(node.tag)
-                            : null,
-                        onTest: () => onTestNode(node.tag),
+                    for (final group in groups.entries)
+                      _ServerGroup(
+                        key: ValueKey('${profile.id}::${group.key}'),
+                        server: group.key,
+                        nodes: group.value,
+                        selectedNode: profile.selectedNode,
+                        delayFor: delayFor,
+                        isTesting: isTesting,
+                        onSelectNode: onSelectNode,
+                        onTestNode: onTestNode,
                       ),
                   ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ServerGroup extends StatefulWidget {
+  const _ServerGroup({
+    super.key,
+    required this.server,
+    required this.nodes,
+    required this.selectedNode,
+    required this.delayFor,
+    required this.isTesting,
+    required this.onSelectNode,
+    required this.onTestNode,
+  });
+
+  final String server;
+  final List<SubscriptionNode> nodes;
+  final String selectedNode;
+  final int? Function(String tag) delayFor;
+  final bool Function(String tag) isTesting;
+  final ValueChanged<String> onSelectNode;
+  final ValueChanged<String> onTestNode;
+
+  @override
+  State<_ServerGroup> createState() => _ServerGroupState();
+}
+
+class _ServerGroupState extends State<_ServerGroup> {
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.nodes.any((node) => node.tag == widget.selectedNode);
+  }
+
+  int? get _bestDelay {
+    int? best;
+    for (final node in widget.nodes) {
+      final delay = widget.delayFor(node.tag);
+      if (delay == null || delay < 0) continue;
+      if (best == null || delay < best) best = delay;
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = widget.nodes.any((node) => node.tag == widget.selectedNode);
+    final best = _bestDelay;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.45)
+              : scheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 9, 6, 9),
+              child: Row(
+                children: [
+                  Icon(Icons.dns_outlined, size: 17, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.server,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: HorseBoxTheme.mono(context, size: 12),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${widget.nodes.length} 个配置',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (selected)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Text(
+                        '当前',
+                        style: TextStyle(fontSize: 10, color: scheme.primary),
+                      ),
+                    ),
+                  if (best != null)
+                    Text(
+                      '$best ms',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: Color(0xFF4CAF7D),
+                      ),
+                    ),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const Icon(Icons.expand_more, size: 20),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            Divider(
+              height: 1,
+              color: scheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+              child: Column(
+                children: [
+                  for (final node in widget.nodes)
+                    _NodeRow(
+                      title: node.tag,
+                      subtitle: node.endpoint,
+                      type: node.type,
+                      selected: widget.selectedNode == node.tag,
+                      delay: widget.delayFor(node.tag),
+                      testing: widget.isTesting(node.tag),
+                      onTap: () => widget.onSelectNode(node.tag),
+                      onTest: () => widget.onTestNode(node.tag),
+                    ),
                 ],
               ),
             ),
