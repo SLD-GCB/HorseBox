@@ -519,6 +519,11 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final groups = <String, List<SubscriptionNode>>{};
+    for (final node in nodes ?? const <SubscriptionNode>[]) {
+      final key = node.server.trim().isEmpty ? '未知服务器' : node.server.trim();
+      groups.putIfAbsent(key, () => []).add(node);
+    }
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
       child: Column(
@@ -707,20 +712,15 @@ class _ProfileCard extends StatelessWidget {
                         testing: false,
                         onTap: () => onSelectNode(''),
                       ),
-                    for (final node in nodes!)
-                      _NodeRow(
-                        title: node.tag,
-                        subtitle: node.endpoint,
-                        type: node.type,
-                        selected:
-                            nodes!.length > 1 &&
-                            profile.selectedNode == node.tag,
-                        delay: delayFor(node.tag),
-                        testing: isTesting(node.tag),
-                        onTap: nodes!.length > 1
-                            ? () => onSelectNode(node.tag)
-                            : null,
-                        onTest: () => onTestNode(node.tag),
+                    for (final group in groups.entries)
+                      _ServerGroup(
+                        server: group.key,
+                        nodes: group.value,
+                        selectedNode: profile.selectedNode,
+                        delayFor: delayFor,
+                        isTesting: isTesting,
+                        onSelectNode: onSelectNode,
+                        onTestNode: onTestNode,
                       ),
                   ],
                 ],
