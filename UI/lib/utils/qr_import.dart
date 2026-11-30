@@ -115,7 +115,7 @@ class _ScannerFramePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final side = (size.shortestSide * 0.72).clamp(220.0, 300.0);
     final hole = Rect.fromCenter(
-      center: Offset(size.width / 2, size.height / 2),
+      center: Offset(size.width / 2, size.height * 0.44),
       width: side,
       height: side,
     );
